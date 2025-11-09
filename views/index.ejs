@@ -1,0 +1,569 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Manim AI Video Generator</title>
+
+    <script src="https://cdn.tailwindcss.com"></script>
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" />
+
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Roboto', 'sans-serif'],
+                    },
+                    colors: {
+                        "gemini-gray": {
+                            100: '#f8f9fa', 200: '#f1f3f4', 300: '#e8eaed',
+                            400: '#dadce0', 500: '#bdc1c6', 600: '#9aa0a6',
+                            700: '#80868b', 800: '#5f6368', 900: '#3c4043',
+                            950: '#202124',
+                        },
+                        "gemini-blue": {
+                            100: '#e8f0fe', 200: '#d2e3fc', 300: '#8ab4f8',
+                            500: '#4285f4', 600: '#1a73e8', 700: '#1967d2',
+                        },
+                        "primary": {
+                            100: '#e8f0fe', 600: '#1a73e8',
+                        }
+                    }
+                }
+            }
+        };
+    </script>
+
+    <style>
+        .material-symbols-outlined {
+            font-family: 'Material Symbols Outlined';
+            font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+            font-size: 24px;
+        }
+        
+        /* Dark theme background */
+        body {
+            background-color: #202124; /* gemini-gray-950 */
+        }
+
+        /* Dark scrollbar */
+        #chat-container::-webkit-scrollbar { width: 8px; }
+        #chat-container::-webkit-scrollbar-track { background: transparent; }
+        #chat-container::-webkit-scrollbar-thumb { background: #3c4043; border-radius: 4px; }
+        #chat-container::-webkit-scrollbar-thumb:hover { background: #5f6368; }
+
+        #prompt-input:focus { outline: none; box-shadow: none; }
+        #prompt-input { resize: none; overflow-y: hidden; }
+        
+        /* --- STYLES FOR SOCKET LOADER --- */
+        .socket { width: 200px; height: 200px; position: relative; margin: 0 auto; }
+        .hex-brick {
+            background: #8ab4f8; /* gemini-blue-300 */
+            width: 30px; height: 17px; position: absolute; top: 5px;
+            animation-name: fade00; animation-duration: 2s; animation-iteration-count: infinite;
+        }
+        .h2 { transform: rotate(60deg); }
+        .h3 { transform: rotate(-60deg); }
+        .gel {
+            height: 30px; width: 30px; transition: all .3s;
+            position: absolute; top: 50%; left: 50%;
+        }
+        .center-gel {
+            margin-left: -15px; margin-top: -15px;
+            animation-name: pulse00; animation-duration: 2s; animation-iteration-count: infinite;
+        }
+        .c1 { margin-left: -47px; margin-top: -15px; } .c2 { margin-left: -31px; margin-top: -43px; }
+        .c3 { margin-left: 1px; margin-top: -43px; } .c4 { margin-left: 17px; margin-top: -15px; }
+        .c5 { margin-left: -31px; margin-top: 13px; } .c6 { margin-left: 1px; margin-top: 13px; }
+        .c7 { margin-left: -63px; margin-top: -43px; } .c8 { margin-left: 33px; margin-top: -43px; }
+        .c9 { margin-left: -15px; margin-top: 41px; } .c10 { margin-left: -63px; margin-top: 13px; }
+        .c11 { margin-left: 33px; margin-top: 13px; } .c12 { margin-left: -15px; margin-top: -71px; }
+        .c13 { margin-left: -47px; margin-top: -71px; } .c14 { margin-left: 17px; margin-top: -71px; }
+        .c15 { margin-left: -47px; margin-top: 41px; } .c16 { margin-left: 17px; margin-top: 41px; }
+        .c17 { margin-left: -79px; margin-top: -15px; } .c18 { margin-left: 49px; margin-top: -15px; }
+        .c19 { margin-left: -63px; margin-top: -99px; } .c20 { margin-left: 33px; margin-top: -99px; }
+        .c21 { margin-left: 1px; margin-top: -99px; } .c22 { margin-left: -31px; margin-top: -99px; }
+        .c23 { margin-left: -63px; margin-top: 69px; } .c24 { margin-left: 33px; margin-top: 69px; }
+        .c25 { margin-left: 1px; margin-top: 69px; } .c26 { margin-left: -31px; margin-top: 69px; }
+        .c27 { margin-left: -79px; margin-top: -15px; } .c28 { margin-left: -95px; margin-top: -43px; }
+        .c29 { margin-left: -95px; margin-top: 13px; } .c30 { margin-left: 49px; margin-top: 41px; }
+        .c31 { margin-left: -79px; margin-top: -71px; } .c32 { margin-left: -111px; margin-top: -15px; }
+        .c33 { margin-left: 65px; margin-top: -43px; } .c34 { margin-left: 65px; margin-top: 13px; }
+        .c35 { margin-left: -79px; margin-top: 41px; } .c36 { margin-left: 49px; margin-top: -71px; }
+        .c37 { margin-left: 81px; margin-top: -15px; }
+        .r1 { animation: pulse00 2s infinite .2s; } .r2 { animation: pulse00 2s infinite .4s; }
+        .r3 { animation: pulse00 2s infinite .6s; }
+        .r1 > .hex-brick { animation: fade00 2s infinite .2s; }
+        .r2 > .hex-brick { animation: fade00 2s infinite .4s; }
+        .r3 > .hex-brick { animation: fade00 2s infinite .6s; }
+        @keyframes pulse00 { 0%, 100% { transform: scale(1); } 50% { transform: scale(0.01); } }
+        @keyframes fade00 {
+            0% { background: #1967d2; } 50% { background: #d2e3fc; } 100% { background: #8ab4f8; }
+        }
+        /* --- END OF LOADER STYLES --- */
+    </style>
+</head>
+
+<body class="font-sans h-screen overflow-hidden">
+
+    <div id="auth-overlay" class="fixed inset-0 bg-gemini-gray-950 z-50 flex items-center justify-center">
+        <div class="w-full max-w-md p-8 bg-gemini-gray-900 rounded-2xl shadow-lg border border-gemini-gray-800">
+            <div class="flex items-center space-x-2 mb-6">
+                <span class="material-symbols-outlined text-primary-600" style="font-variation-settings: 'FILL' 1, 'wght' 700; font-size: 32px;">auto_awesome</span>
+                <h1 class="text-2xl font-medium text-gemini-gray-100">Welcome to Manim AI</h1>
+            </div>
+
+            <div class="flex mb-6 border-b border-gemini-gray-800">
+                <button id="tab-login" class="flex-1 py-2 text-sm font-medium text-gemini-blue-300 border-b-2 border-gemini-blue-300">Sign In</button>
+                <button id="tab-register" class="flex-1 py-2 text-sm font-medium text-gemini-gray-600">Register</button>
+            </div>
+
+            <p id="auth-error" class="text-red-500 text-sm mb-4 hidden"></p>
+
+            <form id="login-form">
+                <div class="space-y-4">
+                    <div>
+                        <label for="login-email" class="block text-sm font-medium text-gemini-gray-400 mb-1">Email</label>
+                        <input type="email" id="login-email" required class="w-full px-4 py-2 bg-gemini-gray-800 border border-gemini-gray-700 rounded-lg text-gemini-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-600">
+                    </div>
+                    <div>
+                        <label for="login-password" class="block text-sm font-medium text-gemini-gray-400 mb-1">Password</label>
+                        <input type="password" id="login-password" required class="w-full px-4 py-2 bg-gemini-gray-800 border border-gemini-gray-700 rounded-lg text-gemini-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-600">
+                    </div>
+                    <button type="submit" class="w-full py-2.5 bg-primary-600 text-white rounded-lg font-medium hover:bg-primary-700 transition-colors">Sign In</button>
+                </div>
+            </form>
+
+            <form id="register-form" class="hidden">
+                <div class="space-y-4">
+                    <div>
+                        <label for="register-email" class="block text-sm font-medium text-gemini-gray-400 mb-1">Email</label>
+                        <input type="email" id="register-email" required class="w-full px-4 py-2 bg-gemini-gray-800 border border-gemini-gray-700 rounded-lg text-gemini-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-600">
+                    </div>
+                    <div>
+                        <label for="register-password" class="block text-sm font-medium text-gemini-gray-400 mb-1">Password</label>
+                        <input type="password" id="register-password" required class="w-full px-4 py-2 bg-gemini-gray-800 border border-gemini-gray-700 rounded-lg text-gemini-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-600">
+                    </div>
+                    <button type="submit" class="w-full py-2.5 bg-primary-600 text-white rounded-lg font-medium hover:bg-primary-700 transition-colors">Create Account</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <div id="chat-app" class="flex h-screen w-full hidden">
+        <nav class="hidden md:flex flex-col w-64 bg-gemini-gray-900 p-4 space-y-4">
+            <button class="flex items-center justify-between p-2 rounded-full text-gemini-gray-200 hover:bg-gemini-gray-800 transition-colors">
+                <span class="material-symbols-outlined">menu</span>
+            </button>
+            <button class="flex items-center space-x-2 bg-gemini-gray-800 text-gemini-gray-200 px-4 py-2 rounded-full font-medium hover:bg-gemini-gray-700 transition-colors">
+                <span class="material-symbols-outlined">add</span>
+                <span>New Chat</span>
+            </button>
+            
+            <div class="flex-1 overflow-y-auto">
+                <h2 class="text-sm font-medium text-gemini-gray-400 px-3 py-2">History</h2>
+                </div>
+
+            <button id="logout-button" class="flex items-center space-x-2 text-gemini-gray-400 px-3 py-2 rounded-lg hover:bg-gemini-gray-800 hover:text-gemini-gray-100 transition-colors">
+                <span class="material-symbols-outlined">logout</span>
+                <span class="text-sm font-medium">Log Out</span>
+            </button>
+        </nav>
+
+        <div class="flex-1 flex flex-col h-screen bg-gemini-gray-950">
+            <header class="flex items-center justify-between p-4 border-b border-gemini-gray-800">
+                <div class="flex items-center space-x-2">
+                    <button class="p-2 rounded-full text-gemini-gray-200 hover:bg-gemini-gray-800 md:hidden">
+                        <span class="material-symbols-outlined">menu</span>
+                    </button>
+                    <h1 class="text-lg text-gemini-gray-200">Manim AI</h1>
+                </div>
+                <div id="user-avatar" class="w-8 h-8 bg-gemini-gray-700 rounded-full"></div>
+            </header>
+
+            <main id="chat-container" class="flex-1 overflow-y-auto p-4 space-y-6">
+                </main>
+
+            <footer class="p-4 bg-gemini-gray-950 border-t border-gemini-gray-800">
+                <form id="prompt-form" class="max-w-4xl mx-auto">
+                    <div class="flex items-end p-3.5 bg-gemini-gray-900 rounded-3xl shadow-sm focus-within:bg-gemini-gray-800 focus-within:ring-2 focus-within:ring-gemini-gray-600 transition-all">
+                        <textarea 
+                            id="prompt-input" 
+                            placeholder="Describe your video..." 
+                            class="flex-1 bg-transparent text-gemini-gray-100 placeholder-gemini-gray-400 focus:outline-none"
+                            rows="1"
+                        ></textarea>
+                        
+                        <button 
+                            id="send-button"
+                            type="submit" 
+                            disabled 
+                            class="bg-gemini-gray-800 text-gemini-gray-400 rounded-full p-2.5 ml-2 shadow-sm transition-colors disabled:opacity-50 enabled:bg-primary-600 enabled:hover:bg-primary-700 enabled:text-white"
+                            aria-label="Send prompt"
+                        >
+                            <span class="material-symbols-outlined">arrow_upward</span>
+                        </button>
+                    </div>
+                </form>
+            </footer>
+        </div>
+    </div>
+
+
+    <script>
+    // --- WebSocket and Chat State ---
+    let ws;
+    let currentGenerationId = null;
+
+    // --- DOM Elements ---
+    const authOverlay = document.getElementById('auth-overlay');
+    const chatApp = document.getElementById('chat-app');
+    
+    const tabLogin = document.getElementById('tab-login');
+    const tabRegister = document.getElementById('tab-register');
+    const loginForm = document.getElementById('login-form');
+    const registerForm = document.getElementById('register-form');
+    const authError = document.getElementById('auth-error');
+    
+    const logoutButton = document.getElementById('logout-button');
+    const chatContainer = document.getElementById('chat-container');
+    const promptForm = document.getElementById('prompt-form');
+    const promptInput = document.getElementById('prompt-input');
+    const sendButton = document.getElementById('send-button');
+
+    // --- Loader HTML ---
+    const SOCKET_LOADER_HTML = `
+        <div class="socket">
+            <div class="gel center-gel"><div class="hex-brick h1"></div><div class="hex-brick h2"></div><div class="hex-brick h3"></div></div>
+            <div class="gel c1 r1"><div class="hex-brick h1"></div><div class="hex-brick h2"></div><div class="hex-brick h3"></div></div>
+            <div class="gel c2 r1"><div class="hex-brick h1"></div><div class="hex-brick h2"></div><div class="hex-brick h3"></div></div>
+            <div class="gel c3 r1"><div class="hex-brick h1"></div><div class="hex-brick h2"></div><div class="hex-brick h3"></div></div>
+            <div class="gel c4 r1"><div class="hex-brick h1"></div><div class="hex-brick h2"></div><div class="hex-brick h3"></div></div>
+            <div class="gel c5 r1"><div class="hex-brick h1"></div><div class="hex-brick h2"></div><div class="hex-brick h3"></div></div>
+            <div class="gel c6 r1"><div class="hex-brick h1"></div><div class="hex-brick h2"></div><div class="hex-brick h3"></div></div>
+            <div class="gel c7 r2"><div class="hex-brick h1"></div><div class="hex-brick h2"></div><div class="hex-brick h3"></div></div>
+            <div class="gel c8 r2"><div class="hex-brick h1"></div><div class="hex-brick h2"></div><div class="hex-brick h3"></div></div>
+            <div class="gel c9 r2"><div class="hex-brick h1"></div><div class="hex-brick h2"></div><div class="hex-brick h3"></div></div>
+            <div class="gel c10 r2"><div class="hex-brick h1"></div><div class="hex-brick h2"></div><div class="hex-brick h3"></div></div>
+            <div class="gel c11 r2"><div class="hex-brick h1"></div><div class="hex-brick h2"></div><div class="hex-brick h3"></div></div>
+            <div class="gel c12 r2"><div class="hex-brick h1"></div><div class="hex-brick h2"></div><div class="hex-brick h3"></div></div>
+            <div class="gel c13 r2"><div class="hex-brick h1"></div><div class="hex-brick h2"></div><div class="hex-brick h3"></div></div>
+            <div class="gel c14 r2"><div class="hex-brick h1"></div><div class="hex-brick h2"></div><div class="hex-brick h3"></div></div>
+            <div class="gel c15 r2"><div class="hex-brick h1"></div><div class="hex-brick h2"></div><div class="hex-brick h3"></div></div>
+            <div class="gel c16 r2"><div class="hex-brick h1"></div><div class="hex-brick h2"></div><div class="hex-brick h3"></div></div>
+            <div class="gel c17 r2"><div class="hex-brick h1"></div><div class="hex-brick h2"></div><div class="hex-brick h3"></div></div>
+            <div class="gel c18 r2"><div class="hex-brick h1"></div><div class="hex-brick h2"></div><div class="hex-brick h3"></div></div>
+            <div class="gel c19 r3"><div class="hex-brick h1"></div><div class="hex-brick h2"></div><div class="hex-brick h3"></div></div>
+            <div class="gel c20 r3"><div class="hex-brick h1"></div><div class="hex-brick h2"></div><div class="hex-brick h3"></div></div>
+            <div class="gel c21 r3"><div class="hex-brick h1"></div><div class="hex-brick h2"></div><div class="hex-brick h3"></div></div>
+            <div class="gel c22 r3"><div class="hex-brick h1"></div><div class="hex-brick h2"></div><div class="hex-brick h3"></div></div>
+            <div class="gel c23 r3"><div class="hex-brick h1"></div><div class="hex-brick h2"></div><div class="hex-brick h3"></div></div>
+            <div class="gel c24 r3"><div class="hex-brick h1"></div><div class="hex-brick h2"></div><div class="hex-brick h3"></div></div>
+            <div class="gel c25 r3"><div class="hex-brick h1"></div><div class="hex-brick h2"></div><div class="hex-brick h3"></div></div>
+            <div class="gel c26 r3"><div class="hex-brick h1"></div><div class="hex-brick h2"></div><div class="hex-brick h3"></div></div>
+            <div class="gel c28 r3"><div class="hex-brick h1"></div><div class="hex-brick h2"></div><div class="hex-brick h3"></div></div>
+            <div class="gel c29 r3"><div class="hex-brick h1"></div><div class="hex-brick h2"></div><div class="hex-brick h3"></div></div>
+            <div class="gel c30 r3"><div class="hex-brick h1"></div><div class="hex-brick h2"></div><div class="hex-brick h3"></div></div>
+            <div class="gel c31 r3"><div class="hex-brick h1"></div><div class="hex-brick h2"></div><div class="hex-brick h3"></div></div>
+            <div class="gel c32 r3"><div class="hex-brick h1"></div><div class="hex-brick h2"></div><div class="hex-brick h3"></div></div>
+            <div class="gel c33 r3"><div class="hex-brick h1"></div><div class="hex-brick h2"></div><div class="hex-brick h3"></div></div>
+            <div class="gel c34 r3"><div class="hex-brick h1"></div><div class="hex-brick h2"></div><div class="hex-brick h3"></div></div>
+            <div class="gel c35 r3"><div class="hex-brick h1"></div><div class="hex-brick h2"></div><div class="hex-brick h3"></div></div>
+            <div class="gel c36 r3"><div class="hex-brick h1"></div><div class="hex-brick h2"></div><div class="hex-brick h3"></div></div>
+            <div class="gel c37 r3"><div class="hex-brick h1"></div><div class="hex-brick h2"></div><div class="hex-brick h3"></div></div>
+        </div>
+    `;
+
+    // --- Auth UI Logic ---
+    function showAuthError(message) {
+        authError.textContent = message;
+        authError.classList.remove('hidden');
+    }
+
+    tabLogin.addEventListener('click', () => {
+        loginForm.classList.remove('hidden');
+        registerForm.classList.add('hidden');
+        tabLogin.classList.add('text-gemini-blue-300', 'border-gemini-blue-300');
+        tabLogin.classList.remove('text-gemini-gray-600');
+        tabRegister.classList.add('text-gemini-gray-600');
+        tabRegister.classList.remove('text-gemini-blue-300', 'border-gemini-blue-300');
+        authError.classList.add('hidden');
+    });
+
+    tabRegister.addEventListener('click', () => {
+        loginForm.classList.add('hidden');
+        registerForm.classList.remove('hidden');
+        tabRegister.classList.add('text-gemini-blue-300', 'border-gemini-blue-300');
+        tabRegister.classList.remove('text-gemini-gray-600');
+        tabLogin.classList.add('text-gemini-gray-600');
+        tabLogin.classList.remove('text-gemini-blue-300', 'border-gemini-blue-300');
+        authError.classList.add('hidden');
+    });
+
+    // --- Auth API Handlers ---
+    loginForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const email = document.getElementById('login-email').value;
+        const password = document.getElementById('login-password').value;
+        
+        // TODO: Implement this function to call your backend /login endpoint
+        await handleLogin(email, password);
+    });
+
+    registerForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const email = document.getElementById('register-email').value;
+        const password = document.getElementById('register-password').value;
+        
+        // TODO: Implement this function to call your backend /register endpoint
+        await handleRegister(email, password);
+    });
+
+    async function handleLogin(email, password) {
+        // TODO: Replace this with a real fetch call to your backend
+        // try {
+        //     const response = await fetch('/login', {
+        //         method: 'POST',
+        //         headers: { 'Content-Type': 'application/json' },
+        //         body: JSON.stringify({ email, password })
+        //     });
+        //     const data = await response.json();
+        //     if (!response.ok) {
+        //         throw new Error(data.message);
+        //     }
+        //     const token = data.token;
+        //     localStorage.setItem('authToken', token);
+        //     startChatApp(token); // Start the app
+        // } catch (err) {
+        //     showAuthError(err.message);
+        // }
+
+        // --- STUBBED (FAKE) LOGIN ---
+        console.log("Stubbed login with:", email, password);
+        const fakeToken = 'fake-jwt-token-for-' + email;
+        localStorage.setItem('authToken', fakeToken);
+        startChatApp(fakeToken); // Start the app
+        // --- END STUBBED LOGIN ---
+    }
+
+    async function handleRegister(email, password) {
+        // TODO: Replace this with a real fetch call to your backend
+        // try {
+        //     const response = await fetch('/register', {
+        //         method: 'POST',
+        //         headers: { 'Content-Type': 'application/json' },
+        //         body: JSON.stringify({ email, password })
+        //     });
+        //     const data = await response.json();
+        //     if (!response.ok) {
+        //         throw new Error(data.message);
+        //     }
+        //     // After register, automatically log in
+        //     await handleLogin(email, password); 
+        // } catch (err) {
+        //     showAuthError(err.message);
+        // }
+        
+        // --- STUBBED (FAKE) REGISTER ---
+        console.log("Stubbed register with:", email, password);
+        // After register, automatically log in
+        await handleLogin(email, password);
+        // --- END STUBBED REGISTER ---
+    }
+
+    logoutButton.addEventListener('click', () => {
+        localStorage.removeItem('authToken');
+        if (ws) ws.close();
+        chatContainer.innerHTML = '';
+        authOverlay.classList.remove('hidden');
+        chatApp.classList.add('hidden');
+    });
+
+    // --- App Initialization ---
+    function startChatApp(token) {
+        // Hide auth, show chat
+        authOverlay.classList.add('hidden');
+        chatApp.classList.remove('hidden');
+
+        // Connect to WebSocket with the token
+        // TODO: Your backend will need to read this token!
+        ws = new WebSocket(`ws://localhost:5000?token=${token}`);
+
+        // Assign all WebSocket event listeners
+        ws.onopen = () => {
+            console.log("✅ WebSocket connected and authenticated");
+            // Add welcome message
+            setTimeout(() => {
+                addMessage("Hi! I'm the Manim AI assistant. Describe what you want to visualize, and I'll generate it for you.", 'bot');
+            }, 500);
+        };
+        
+        ws.onmessage = handleSocketMessage; // Assign to the handler
+        
+        ws.onerror = (err) => {
+            console.error("WebSocket error:", err);
+            addMessage("Could not connect to the generation service. Please refresh the page.", 'bot');
+        };
+
+        ws.onclose = () => {
+            console.log("❎ WebSocket disconnected");
+            // Optional: You could try to reconnect or show an error
+        };
+    }
+
+    // --- Chat UI Logic ---
+    promptInput.addEventListener('input', () => {
+        sendButton.disabled = !promptInput.value.trim();
+        promptInput.style.height = 'auto';
+        promptInput.style.height = (promptInput.scrollHeight) + 'px';
+    });
+
+    promptForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const text = promptInput.value.trim();
+        if (!text) return;
+        
+        addMessage(text, 'user');
+        
+        promptInput.value = '';
+        promptInput.style.height = 'auto';
+        sendButton.disabled = true;
+
+        currentGenerationId = 'gen-' + Date.now();
+        
+        const loaderBubbleHtml = `
+            <div class="pt-4">
+                ${SOCKET_LOADER_HTML}
+                <p id="loader-text-${currentGenerationId}" class="text-center text-sm text-gemini-gray-300 -mt-12 mb-4">
+                    Initializing...
+                </p>
+            </div>
+        `;
+        
+        addMessage(loaderBubbleHtml, 'bot', true, currentGenerationId);
+
+        // Send the message over WebSocket
+        ws.send(JSON.stringify({ type: 'generate', prompt: text }));
+    });
+
+    // --- Main Message Handler ---
+    function handleSocketMessage(event) {
+        try {
+            const msg = JSON.parse(event.data);
+            
+            // This logic is for historical messages
+            // TODO: Your backend should send 'history' messages on connect
+            if (msg.type === 'history') {
+                msg.messages.forEach(renderHistoryMessage);
+                chatContainer.scrollTop = chatContainer.scrollHeight;
+                return;
+            }
+
+            // This logic is for real-time generation updates
+            if (!currentGenerationId) {
+                if (msg.type !== 'progress' && msg.type !== 'done' && msg.type !== 'error' && msg.type !== 'status') {
+                     console.log("Received server log (no active generation):", msg);
+                }
+                return;
+            }
+
+            const textEl = document.getElementById(`loader-text-${currentGenerationId}`);
+
+            if (msg.type === 'status') {
+                if (textEl) textEl.textContent = msg.text;
+            } else if (msg.type === 'progress') {
+                if (textEl) textEl.textContent = `Rendering... ${msg.value}%`;
+            } else if (msg.type === 'done') {
+                const videoHtml = `
+                    <p class="mb-2 font-medium text-gemini-gray-100">Here is your generated video!</p>
+                    <div class="bg-black rounded-lg overflow-hidden shadow-lg border border-gemini-gray-800">
+                        <video controls autoplay muted loop class="w-full">
+                            <source src="${msg.video}" type="video/mp4">
+                            Your browser does not support the video tag.
+                        </video>
+                    </div>
+                `;
+                updateMessageContent(currentGenerationId, videoHtml);
+                currentGenerationId = null;
+                
+            } else if (msg.type === 'error') {
+                const errorHtml = `
+                    <div class="flex items-center space-x-2">
+                        <span class="material-symbols-outlined text-red-600">error</span>
+                        <p class="font-medium text-red-600">An error occurred:</p>
+                    </div>
+                    <pre class="mt-1.5 text-sm text-gemini-gray-300 whitespace-pre-wrap overflow-x-auto">${msg.text}</pre>
+                `;
+                updateMessageContent(currentGenerationId, errorHtml);
+                currentGenerationId = null;
+            }
+        } catch (err) {
+            console.log('Non-JSON message:', event.data);
+        }
+    }
+
+    function addMessage(text, sender, isHtml = false, id = null) {
+        const wrapper = document.createElement('div');
+        wrapper.classList.add('w-full', 'flex', 'flex-col');
+        
+        if (sender === 'user') {
+            wrapper.classList.add('items-end');
+            wrapper.innerHTML = `
+                <div class="flex items-center space-x-2">
+                    <span class="text-sm font-medium text-gemini-gray-200">You</span>
+                </div>
+                <div class="mt-1 px-5 py-3 rounded-2xl max-w-[80%] md:max-w-[70%] leading-relaxed bg-gemini-gray-800 text-gemini-gray-100">
+                    ${isHtml ? text : text.replace(/\n/g, '<br>')}
+                </div>
+            `;
+        } else {
+            wrapper.classList.add('items-start');
+            if (id) wrapper.id = id;
+            
+            wrapper.innerHTML = `
+                <div class="flex items-center space-x-2">
+                    <span class="material-symbols-outlined text-primary-600" style="font-variation-settings: 'FILL' 1, 'wght' 700;">auto_awesome</span>
+                    <span class="text-sm font-medium text-gemini-gray-200">Manim AI</span>
+                </div>
+                <div id="${id}-bubble" class="mt-1 p-5 rounded-2xl max-w-[80%] md:max-w-[70%] leading-relaxed bg-gemini-gray-900 text-gemini-gray-100 border border-gemini-gray-800 min-h-[50px]">
+                    ${isHtml ? text : text.replace(/\n/g, '<br>')}
+                </div>
+            `;
+        }
+        chatContainer.appendChild(wrapper);
+        chatContainer.scrollTop = chatContainer.scrollHeight;
+    }
+    
+    function updateMessageContent(id, htmlContent) {
+        const bubble = document.getElementById(`${id}-bubble`);
+        if (bubble) {
+            bubble.innerHTML = htmlContent;
+            chatContainer.scrollTop = chatContainer.scrollHeight;
+        } else {
+            console.warn(`Could not find bubble with ID: ${id}-bubble`);
+        }
+    }
+
+    function renderHistoryMessage(msg) {
+        // This is a placeholder for your history rendering logic
+        // You'll need to adapt this based on your database structure
+        console.log("Rendering history:", msg);
+    }
+
+    // --- Initial Page Load ---
+    document.addEventListener('DOMContentLoaded', () => {
+        const token = localStorage.getItem('authToken');
+        if (token) {
+            startChatApp(token);
+        }
+        // If no token, the auth overlay remains visible by default
+    });
+</script>
+
+</body>
+</html>
