@@ -1,84 +1,33 @@
 // db.js
 const sqlite3 = require('sqlite3').verbose();
-// Changed db name to be more descriptive
-const db = new sqlite3.Database('./manim_chat.db'); 
+// Use a new DB file to avoid conflicts with the old user-based one
+const db = new sqlite3.Database('./manim_anon_chat.db'); 
 
 /**
- * Creates the database tables if they don't exist.
+ * Creates the database table if it doesn't exist.
  */
 function initDb() {
-  db.serialize(() => {
-    // 1. Create Users table
-    db.run(`
-      CREATE TABLE IF NOT EXISTS users (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        username TEXT UNIQUE NOT NULL,
-        password_hash TEXT NOT NULL
-      )
-    `);
-    
-    // 2. Create Chat History table, now linked to users
-    db.run(`
-      CREATE TABLE IF NOT EXISTS chat_history (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        user_id INTEGER NOT NULL,
-        sender TEXT NOT NULL,
-        message_type TEXT NOT NULL,
-        content TEXT NOT NULL,
-        timestamp DATETIME DEFAULT CURRENT_TIMESTAMP,
-        FOREIGN KEY(user_id) REFERENCES users(id)
-      )
-    `);
-  });
-  console.log('✅ Database initialized with user and chat tables.');
+  db.run(`
+    CREATE TABLE IF NOT EXISTS chat_history (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      chat_id TEXT NOT NULL,
+      sender TEXT NOT NULL,
+      message_type TEXT NOT NULL,
+      content TEXT NOT NULL,
+      timestamp DATETIME DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+  console.log('✅ Database initialized for anonymous chat.');
 }
 
 /**
- * Creates a new user.
- * @param {string} username
- * @param {string} passwordHash
- * @returns {Promise<object>} The newly created user object.
- */
-function createUser(username, passwordHash) {
-  return new Promise((resolve, reject) => {
-    db.run("INSERT INTO users (username, password_hash) VALUES (?, ?)", [username, passwordHash], function (err) {
-      if (err) {
-        reject(err);
-      } else {
-        // *** CRITICAL CHANGE ***
-        // Return the new user's ID and username.
-        // This is required by the /register route to create a JWT.
-        resolve({ id: this.lastID, username: username });
-      }
-    });
-  });
-}
-
-/**
- * Finds a user by their username.
- * @param {string} username
- * @returns {Promise<object | undefined>}
- */
-function findUserByUsername(username) {
-  return new Promise((resolve, reject) => {
-    db.get("SELECT * FROM users WHERE username = ?", [username], (err, row) => {
-      if (err) {
-        reject(err);
-      } else {
-        resolve(row);
-      }
-    });
-  });
-}
-
-/**
- * Gets all messages for a specific user.
- * @param {number} userId
+ * Gets all messages for a specific chat session.
+ * @param {string} chatId
  * @returns {Promise<Array<object>>}
  */
-function getHistory(userId) {
+function getHistory(chatId) {
   return new Promise((resolve, reject) => {
-    db.all("SELECT * FROM chat_history WHERE user_id = ? ORDER BY timestamp ASC", [userId], (err, rows) => {
+    db.all("SELECT * FROM chat_history WHERE chat_id = ? ORDER BY timestamp ASC", [chatId], (err, rows) => {
       if (err) {
         reject(err);
       } else {
@@ -89,18 +38,18 @@ function getHistory(userId) {
 }
 
 /**
- * Adds a new message for a specific user.
- * @param {number} userId
+ * Adds a new message for a specific chat session.
+ * @param {string} chatId
  * @param {'user' | 'bot'} sender
  * @param {'text' | 'video' | 'error'} messageType
  * @param {string} content
  * @returns {Promise<void>}
  */
-function addMessage(userId, sender, messageType, content) {
+function addMessage(chatId, sender, messageType, content) {
   return new Promise((resolve, reject) => {
     db.run(
-      "INSERT INTO chat_history (user_id, sender, message_type, content) VALUES (?, ?, ?, ?)",
-      [userId, sender, messageType, content],
+      "INSERT INTO chat_history (chat_id, sender, message_type, content) VALUES (?, ?, ?, ?)",
+      [chatId, sender, messageType, content],
       function (err) {
         if (err) {
           reject(err);
@@ -112,4 +61,5 @@ function addMessage(userId, sender, messageType, content) {
   });
 }
 
-module.exports = { initDb, createUser, findUserByUsername, getHistory, addMessage };
+// Export only the functions we need
+module.exports = { initDb, getHistory, addMessage };

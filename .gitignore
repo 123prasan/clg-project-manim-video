@@ -1,0 +1,10 @@
+node_modules
+public/videos
+temp
+logs
+*.db
+.env
+.git
+npm-debug.log
+.DS_Store
+*.log

@@ -1,0 +1,7 @@
+node_modules
+public/videos
+temp
+*.db
+.env
+.git
+npm-debug.log

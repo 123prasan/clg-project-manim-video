@@ -1,9 +1,0 @@
-# This file is used internally by FFMPEG.
-file 'file:/app/output/partial_movie_files/SimpleCube/1460479648_161293389_223132457.mp4'
-file 'file:/app/output/partial_movie_files/SimpleCube/956410889_2631580503_3707151493.mp4'
-file 'file:/app/output/partial_movie_files/SimpleCube/956410889_1841645615_549327904.mp4'
-file 'file:/app/output/partial_movie_files/SimpleCube/956410889_233831863_3208813490.mp4'
-file 'file:/app/output/partial_movie_files/SimpleCube/956410889_954194412_3374237757.mp4'
-file 'file:/app/output/partial_movie_files/SimpleCube/956410889_2631580503_3242214570.mp4'
-file 'file:/app/output/partial_movie_files/SimpleCube/956410889_1432742253_1045815951.mp4'
-file 'file:/app/output/partial_movie_files/SimpleCube/956410889_233831863_3968961708.mp4'

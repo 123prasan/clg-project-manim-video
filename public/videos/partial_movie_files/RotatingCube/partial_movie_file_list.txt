@@ -1,2 +1,0 @@
-# This file is used internally by FFMPEG.
-file 'file:/app/output/partial_movie_files/RotatingCube/3158733047_3168159723_1651660026.mp4'

@@ -1,0 +1,9 @@
+# Dockerfile.validator
+# Minimal Python image for running the AST validator in a container
+FROM python:3.11-slim
+
+WORKDIR /app
+
+COPY validate_python.py /app/validate_python.py
+
+ENTRYPOINT ["python3", "validate_python.py"]

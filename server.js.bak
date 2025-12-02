@@ -1,0 +1,419 @@
+const express = require("express");
+const websocket = require("ws");
+const ejs = require("ejs");
+const path = require("path");
+const fs = require("fs");
+const { spawn, spawnSync } = require("child_process");
+const { v4: uuidv4 } = require("uuid");
+const dotenv = require("dotenv");
+const { model } = require("./geminiModel");
+const http = require("http");
+const { generateToken, verifyToken, extractTokenFromRequest } = require("./auth");
+const { initRedis, checkRateLimit } = require("./rateLimit");
+
+// --- DB IMPORTS (Simplified) ---
+const { initDb, getHistory, addMessage } = require("./db.js");
+
+dotenv.config();
+
+// --- CONFIGURATION ---
+const MAX_FILE_AGE_MS = 3600 * 1000; // 1 hour
+const TEMP_DIR = path.join(__dirname, "temp");
+const VIDEO_DIR = path.join(__dirname, "public/videos");
+const LOG_DIR = path.join(__dirname, "logs");
+
+// --- EXPRESS APP SETUP ---
+const app = express();
+app.set("view engine", "ejs");
+app.use(express.static(path.join(__dirname, "public")));
+app.set("views", path.join(__dirname, "views"));
+app.use(express.json());
+
+fs.mkdirSync(TEMP_DIR, { recursive: true });
+fs.mkdirSync(VIDEO_DIR, { recursive: true });
+fs.mkdirSync(LOG_DIR, { recursive: true });
+
+// --- SERVER & DB STARTUP ---
+const server = http.createServer(app);
+
+server.listen(5000, async () => {
+  console.log("✅ Server is running on http://localhost:5000");
+  initDb();
+  await initRedis(); // Initialize Redis for rate-limiting
+  // cleanupOrphanedFiles();
+});
+
+// --- GEMINI MODEL ---
+if (!model) {
+  console.warn("⚠️ Gemini model not initialized. Set GEMINI_API_KEY in .env for AI generation.");
+}
+
+// --- HTTP ROUTES ---
+app.get("/", (req, res) => {
+  res.render("index");
+});
+
+// Generate a JWT token for a new chat session
+app.post("/auth/token", (req, res) => {
+  const chatId = uuidv4();
+  const token = generateToken(chatId);
+  res.json({ chatId, token });
+});
+
+// --- VIDEO SERVING ---
+app.get("/video/:filename", (req, res) => {
+  const videoPath = path.join(VIDEO_DIR, req.params.filename);
+  if (!fs.existsSync(videoPath)) return res.status(404).send("Video not found");
+
+  const stat = fs.statSync(videoPath);
+  const fileSize = stat.size;
+  const range = req.headers.range;
+  if (range) {
+    const parts = range.replace(/bytes=/, "").split("-");
+    const start = parseInt(parts[0], 10);
+    const end = parts[1] ? parseInt(parts[1], 10) : fileSize - 1;
+    const chunkSize = end - start + 1;
+    const file = fs.createReadStream(videoPath, { start, end });
+    const head = {
+      "Content-Range": `bytes ${start}-${end}/${fileSize}`,
+      "Accept-Ranges": "bytes",
+      "Content-Length": chunkSize,
+      "Content-Type": "video/mp4",
+    };
+    res.writeHead(206, head);
+    file.pipe(res);
+  } else {
+    res.writeHead(200, { "Content-Length": fileSize, "Content-Type": "video/mp4" });
+    fs.createReadStream(videoPath).pipe(res);
+  }
+});
+
+// --- WEBSOCKET SERVER ---
+const wss = new websocket.Server({ server });
+
+wss.on("connection", (client, req) => {
+  // Verify token from query string
+  const payload = extractTokenFromRequest(req);
+  if (!payload) {
+    client.close(1008, "Unauthorized: invalid or missing token");
+    return;
+  }
+
+  console.log("🔗 WebSocket client connected with token");
+  client.chat_id = payload.chatId;
+  client.ip = (req && req.socket && req.socket.remoteAddress) || "unknown";
+
+  client.on("message", async (msg) => {
+    try {
+      const message = JSON.parse(msg.toString());
+
+      if (!client.chat_id) return console.warn("WS ignored: client not authenticated.");
+
+      if (message.type === "get_history") {
+        const history = await getHistory(client.chat_id);
+        client.send(JSON.stringify({ type: "history", messages: history }));
+        return;
+      }
+
+      if (message.type === "generate" && message.prompt) {
+        // Check Redis-backed rate limit
+        const allowed = await checkRateLimit(client.ip, 1); // 1 generation per minute per IP
+        if (!allowed) {
+          client.send(JSON.stringify({ type: "error", text: "Rate limit: please wait before generating again." }));
+          return;
+        }
+
+        console.log(`📝 User prompt (Chat ${client.chat_id}): ${message.prompt}`);
+        await addMessage(client.chat_id, "user", "text", message.prompt);
+        await handleGeneration(client, message.prompt, client.chat_id, client.ip);
+      }
+    } catch (err) {
+      console.error("❌ Message Error:", err);
+      logServerError(`WebSocket message error from ${client.ip}: ${err.stack || err}`);
+      client.send(JSON.stringify({ type: "error", text: "Internal server error." }));
+    }
+  });
+
+  client.on("close", () => {
+    console.log(`❎ WS client disconnected (${client.chat_id || "unknown"})`);
+  });
+});
+
+// ------------------------------------------------------------------
+// --- MAIN VIDEO GENERATION HANDLER ---
+// ------------------------------------------------------------------
+async function handleGeneration(client, userPrompt, chatId, clientIp) {
+  const uniqueId = uuidv4();
+  const scriptPath = path.join(TEMP_DIR, `script_${uniqueId}.py`);
+  const outputVideo = `output_${uniqueId}.mp4`;
+  const outputVideoPath = path.join(VIDEO_DIR, outputVideo);
+
+  try {
+    client.send(JSON.stringify({ type: "status", text: "Generating code..." }));
+    const history = await getHistory(chatId);
+    const chatHistoryString = formatHistoryForGemini(history);
+
+    // Stronger, robust prompt
+    const fullPrompt = `
+You are "Prasanna's Manim Model" — an expert Python developer who writes production-ready Manim Community Edition v0.19.0 code.
+Strict rules (must follow exactly):
+1) Output only valid Python code. No explanations, no markdown, no comments.
+2) Always include: from manim import *
+3) Define one Scene subclass named GeneratedScene(Scene) with a construct(self) method.
+4) Avoid LaTeX (MathTex/Tex). If needed, define safe_math() that falls back to Text().
+5) Never use undefined constants (ABOUT_Z, ABOUT_X, etc). Only use UP, DOWN, LEFT, RIGHT, OUT, IN.
+6) Code must always run without NameError or ImportError.
+7) If unsure, produce a minimal valid scene with simple animations.
+Recent chat history:
+${chatHistoryString}
+User request:
+${userPrompt}
+`;
+
+    const result = await model.generateContent(fullPrompt);
+    const response = await result.response.text();
+    let cleanCode = response.replace(/```[\s\S]*?```/g, "").trim();
+
+    // --- SANITIZE CODE BEFORE EXECUTION ---
+    cleanCode = sanitizePythonCode(cleanCode);
+
+    fs.writeFileSync(scriptPath, cleanCode);
+    console.log("✅ Python code generated successfully.");
+
+    // --- VALIDATE GENERATED CODE USING CONTAINERIZED AST CHECKER ---
+    try {
+      const validate = spawnSync("docker", [
+        "run",
+        "--rm",
+        "-v", `${TEMP_DIR}:/app`,
+        "validator-box",
+        `/app/${path.basename(scriptPath)}`
+      ], { encoding: "utf8" });
+      
+      if (validate.status !== 0) {
+        const out = (validate.stdout || "") + (validate.stderr || "");
+        const errMsg = out.split("\n").slice(0,10).join("\n");
+        logServerError(`Validation failed for ${scriptPath} from ${clientIp}: ${out}`);
+        await addMessage(chatId, "bot", "error", "Validation failed for generated code.");
+        client.send(JSON.stringify({ type: "error", text: `Validation failed: Code does not meet safety requirements.` }));
+        return;
+      }
+    } catch (vErr) {
+      logServerError(`Validator error for ${scriptPath}: ${vErr.stack || vErr}`);
+      client.send(JSON.stringify({ type: "error", text: "Validation service unavailable." }));
+      return;
+    }
+
+    client.send(JSON.stringify({ type: "status", text: "Preparing to render..." }));
+
+    const dockerError = await runDockerProcess(scriptPath, outputVideo, client);
+
+    if (dockerError) {
+      console.warn("⚠️ Manim render failed. Trying fallback...",dockerError);
+      client.send(JSON.stringify({ type: "status", text: "Render failed, trying fallback..." }));
+      const fallbackError = await runFallback(scriptPath, outputVideo, client);
+
+      if (fallbackError) {
+        console.error("❌ Fallback render failed.");
+        await addMessage(chatId, "bot", "error", dockerError);
+        client.send(JSON.stringify({ type: "error", text: dockerError }));
+      } else {
+        console.log(`🎬 Fallback video generated: ${outputVideo}`);
+        const videoUrl = `/video/${outputVideo}`;
+        await addMessage(chatId, "bot", "video", videoUrl);
+        client.send(JSON.stringify({ type: "done", video: videoUrl }));
+      }
+    } else {
+      console.log(`🎬 Video generated successfully: ${outputVideo}`);
+      const videoUrl = `/video/${outputVideo}`;
+      await addMessage(chatId, "bot", "video", videoUrl);
+      client.send(JSON.stringify({ type: "done", video: videoUrl }));
+    }
+  } catch (err) {
+    console.error("❌ Generation Error:", err);
+    await addMessage(chatId, "bot", "error", err.message || "A critical server error occurred.");
+    client.send(JSON.stringify({ type: "error", text: err.message || "A critical server error occurred." }));
+  } finally {
+    setTimeout(() => cleanupFiles(scriptPath, outputVideoPath), 10000);
+  }
+}
+
+// ------------------------------------------------------------------
+// --- HELPER FUNCTIONS ---
+// ------------------------------------------------------------------
+function sanitizePythonCode(code) {
+  // Ensure import
+  if (!/from\s+manim\s+import\s+\*/.test(code))
+    code = `from manim import *\nfrom math import pi\n\n` + code;
+
+  // Replace bad constants
+  code = code.replace(/\bABOUT_[XYZ]\b/g, "OUT");
+
+  // Fix missing Scene class
+  if (!/class\s+\w+\(Scene\)/.test(code)) {
+    const indented = code
+      .split("\n")
+      .map((l) => "        " + l)
+      .join("\n");
+    code = `from manim import *\n\nclass GeneratedScene(Scene):\n    def construct(self):\n${indented}\n`;
+  }
+
+  // Rename any Scene subclass to GeneratedScene
+  code = code.replace(/class\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(Scene\)/, "class GeneratedScene(Scene)");
+
+  // Add safe_math helper if MathTex found
+  if (/\bMathTex\b/.test(code) && !/def\s+safe_math\(/.test(code)) {
+    const helper = `
+def safe_math(s):
+    try:
+        return MathTex(s)
+    except Exception:
+        return Text(s)
+`;
+    code = code.replace(/(from\s+manim\s+import\s+\*[\s\S]*?\n)/, `$1${helper}`);
+    code = code.replace(/\bMathTex\s*\(/g, "safe_math(");
+  }
+
+  return code.trim() + "\n";
+}
+
+function runDockerProcess(scriptPath, outputVideo, client) {
+  return new Promise((resolve) => {
+    const dockerArgs = [
+      "run",
+      "--rm",
+      "--memory",
+      "1g",
+      "--cpus",
+      "1.0",
+      "--pids-limit",
+      "64",
+      "--network",
+      "none",
+      "--security-opt",
+      "no-new-privileges",
+      "-v",
+      `${TEMP_DIR}:/app`,
+      "-v",
+      `${VIDEO_DIR}:/app/output`,
+      "manim-box",
+      "manim",
+      path.basename(scriptPath),
+      "-ql",
+      "--media_dir",
+      "/app/output",
+      "--custom_folders",
+      "True",
+      "-o",
+      outputVideo,
+    ];
+
+    const dockerProcess = spawn("docker", dockerArgs, { cwd: TEMP_DIR });
+
+    let errorOutput = "";
+    let finished = false;
+
+    const TIMEOUT_MS = 1000 * 60 * 5; // 5 minutes
+    const timer = setTimeout(() => {
+      if (!finished) {
+        finished = true;
+        try {
+          dockerProcess.kill("SIGKILL");
+        } catch (e) {
+          // ignore
+        }
+        console.error(`⚠️ Docker render timed out for ${scriptPath}`);
+        resolve("Render timed out. The job took too long.");
+      }
+    }, TIMEOUT_MS);
+
+    dockerProcess.stdout.on("data", (data) => {
+      const text = data.toString();
+      const match = text.match(/(\d+)%/);
+      if (match) client.send(JSON.stringify({ type: "progress", value: parseInt(match[1]) }));
+    });
+
+    dockerProcess.stderr.on("data", (data) => {
+      errorOutput += data.toString();
+    });
+
+    dockerProcess.on("close", (code) => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      const videoExists = fs.existsSync(path.join(VIDEO_DIR, outputVideo));
+      if (code === 0 && videoExists) return resolve(null);
+      // Log the error server-side with context, but return a redacted message to the client
+      const errText = `Docker render failed (code=${code}) for ${scriptPath} from ${client && client.ip}:\n${errorOutput}`;
+      logServerError(errText);
+      return resolve("Render failed. See server logs for details.");
+    });
+  });
+}
+
+function runFallback(scriptPath, outputVideo, client) {
+  const fallbackScript = `
+from manim import *
+class Fallback(Scene):
+    def construct(self):
+        text = Text("Sorry, something went wrong.", color=RED).scale(0.8)
+        self.play(Write(text))
+        self.wait(2)
+`;
+  fs.writeFileSync(scriptPath, fallbackScript);
+  return runDockerProcess(scriptPath, outputVideo, client);
+}
+
+function formatHistoryForGemini(history, limit = 10) {
+  return history
+    .slice(-limit)
+    .map((msg) => {
+      if (msg.sender === "user") return `User: ${msg.content}`;
+      if (msg.message_type === "video") return "Bot: [Generated a video]";
+      if (msg.message_type === "text") return `Bot: ${msg.content}`;
+      return "";
+    })
+    .filter(Boolean)
+    .join("\n");
+}
+
+function cleanupFiles(scriptPath, videoPath) {
+  try {
+    if (fs.existsSync(videoPath)) fs.unlinkSync(videoPath);
+    if (fs.existsSync(scriptPath)) fs.unlinkSync(scriptPath);
+  } catch (err) {
+    console.error("⚠️ Cleanup error:", err);
+  }
+}
+
+function cleanupOrphanedFiles() {
+  console.log("🧹 Running startup file cleanup...");
+  const now = Date.now();
+  [TEMP_DIR, VIDEO_DIR].forEach((dir) => {
+    fs.readdir(dir, (err, files) => {
+      if (err) return;
+      files.forEach((file) => {
+        const filePath = path.join(dir, file);
+        fs.stat(filePath, (err, stats) => {
+          if (err) return;
+          if (now - stats.mtimeMs > MAX_FILE_AGE_MS) {
+            fs.unlink(filePath, (err) => {
+              if (err) console.error(`Failed to delete old file ${filePath}:`, err);
+              else console.log(`🧹 Deleted old file: ${filePath}`);
+            });
+          }
+        });
+      });
+    });
+  });
+}
+
+function logServerError(text) {
+  try {
+    const ts = new Date().toISOString();
+    const file = path.join(LOG_DIR, `errors.log`);
+    fs.appendFileSync(file, `[${ts}] ${text.replace(/\r?\n/g, "\\n")}\\n\\n`);
+  } catch (err) {
+    console.error("Failed to write server log:", err);
+  }
+}

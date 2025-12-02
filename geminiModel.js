@@ -1,21 +1,24 @@
-// geminiModel.js
-import { GoogleGenerativeAI } from "@google/generative-ai";
-import dotenv from "dotenv";
+// geminiModel.js (CommonJS)
+const { GoogleGenerativeAI } = require("@google/generative-ai");
+const dotenv = require("dotenv");
 
 dotenv.config();
 
 if (!process.env.GEMINI_API_KEY) {
-  console.error("❌ Missing GEMINI_API_KEY in .env file");
-  process.exit(1);
+  console.warn("⚠️ Missing GEMINI_API_KEY in .env file — Gemini model will not be available");
 }
 
-// Initialize Gemini model
-const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
+let model = null;
+try {
+  if (process.env.GEMINI_API_KEY) {
+    const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
+    model = genAI.getGenerativeModel({ model: "gemini-2.5-flash" });
+    console.log("✅ Gemini model initialized successfully");
+  }
+} catch (err) {
+  console.error("❌ Failed to initialize Gemini model:", err);
+  model = null;
+}
 
-// Use the most capable Gemini model
-export const model = genAI.getGenerativeModel({
-  model: "gemini-2.5-flash", // Fast and cost-efficient; change to 1.5-pro if needed
-});
-
-console.log("✅ Gemini model initialized successfully");
+module.exports = { model };
 

@@ -308,72 +308,32 @@
     // --- Auth API Handlers ---
     loginForm.addEventListener('submit', async (e) => {
         e.preventDefault();
-        const email = document.getElementById('login-email').value;
-        const password = document.getElementById('login-password').value;
-        
-        // TODO: Implement this function to call your backend /login endpoint
-        await handleLogin(email, password);
+        // For now, just fetch a token from /auth/token
+        await handleLogin();
     });
 
     registerForm.addEventListener('submit', async (e) => {
         e.preventDefault();
-        const email = document.getElementById('register-email').value;
-        const password = document.getElementById('register-password').value;
-        
-        // TODO: Implement this function to call your backend /register endpoint
-        await handleRegister(email, password);
+        // For now, just fetch a token from /auth/token
+        await handleLogin();
     });
 
-    async function handleLogin(email, password) {
-        // TODO: Replace this with a real fetch call to your backend
-        // try {
-        //     const response = await fetch('/login', {
-        //         method: 'POST',
-        //         headers: { 'Content-Type': 'application/json' },
-        //         body: JSON.stringify({ email, password })
-        //     });
-        //     const data = await response.json();
-        //     if (!response.ok) {
-        //         throw new Error(data.message);
-        //     }
-        //     const token = data.token;
-        //     localStorage.setItem('authToken', token);
-        //     startChatApp(token); // Start the app
-        // } catch (err) {
-        //     showAuthError(err.message);
-        // }
-
-        // --- STUBBED (FAKE) LOGIN ---
-        console.log("Stubbed login with:", email, password);
-        const fakeToken = 'fake-jwt-token-for-' + email;
-        localStorage.setItem('authToken', fakeToken);
-        startChatApp(fakeToken); // Start the app
-        // --- END STUBBED LOGIN ---
-    }
-
-    async function handleRegister(email, password) {
-        // TODO: Replace this with a real fetch call to your backend
-        // try {
-        //     const response = await fetch('/register', {
-        //         method: 'POST',
-        //         headers: { 'Content-Type': 'application/json' },
-        //         body: JSON.stringify({ email, password })
-        //     });
-        //     const data = await response.json();
-        //     if (!response.ok) {
-        //         throw new Error(data.message);
-        //     }
-        //     // After register, automatically log in
-        //     await handleLogin(email, password); 
-        // } catch (err) {
-        //     showAuthError(err.message);
-        // }
-        
-        // --- STUBBED (FAKE) REGISTER ---
-        console.log("Stubbed register with:", email, password);
-        // After register, automatically log in
-        await handleLogin(email, password);
-        // --- END STUBBED REGISTER ---
+    async function handleLogin() {
+        try {
+            const response = await fetch('/auth/token', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' }
+            });
+            const data = await response.json();
+            if (!response.ok) {
+                throw new Error(data.message || "Authentication failed");
+            }
+            const token = data.token;
+            localStorage.setItem('authToken', token);
+            startChatApp(token); // Start the app
+        } catch (err) {
+            showAuthError(err.message);
+        }
     }
 
     logoutButton.addEventListener('click', () => {
@@ -389,15 +349,17 @@
         // Hide auth, show chat
         authOverlay.classList.add('hidden');
         chatApp.classList.remove('hidden');
-
-        // Connect to WebSocket with the token
-        // TODO: Your backend will need to read this token!
-        ws = new WebSocket(`ws://localhost:5000?token=${token}`);
+        console.log("Chat app initialized");
+        
+        // Connect to WebSocket (no token required in this simplified mode)
+        ws = new WebSocket(`ws://localhost:5000`);
+        const chatId = crypto.randomUUID();
 
         // Assign all WebSocket event listeners
         ws.onopen = () => {
-            console.log("✅ WebSocket connected and authenticated");
-            // Add welcome message
+            console.log("✅ WebSocket connected");
+            // Request chat history
+            ws.send(JSON.stringify({ type: "get_history" }));
             setTimeout(() => {
                 addMessage("Hi! I'm the Manim AI assistant. Describe what you want to visualize, and I'll generate it for you.", 'bot');
             }, 500);
@@ -447,8 +409,8 @@
         
         addMessage(loaderBubbleHtml, 'bot', true, currentGenerationId);
 
-        // Send the message over WebSocket
-        ws.send(JSON.stringify({ type: 'generate', prompt: text }));
+        // Send the message over WebSocket and include our client gen id so server can correlate
+        ws.send(JSON.stringify({ type: 'generate', prompt: text, gen_id: currentGenerationId }));
     });
 
     // --- Main Message Handler ---
@@ -465,14 +427,15 @@
             }
 
             // This logic is for real-time generation updates
-            if (!currentGenerationId) {
+            const targetId = msg.gen_id || currentGenerationId;
+            if (!targetId) {
                 if (msg.type !== 'progress' && msg.type !== 'done' && msg.type !== 'error' && msg.type !== 'status') {
                      console.log("Received server log (no active generation):", msg);
                 }
                 return;
             }
 
-            const textEl = document.getElementById(`loader-text-${currentGenerationId}`);
+            const textEl = document.getElementById(`loader-text-${targetId}`);
 
             if (msg.type === 'status') {
                 if (textEl) textEl.textContent = msg.text;
@@ -488,8 +451,8 @@
                         </video>
                     </div>
                 `;
-                updateMessageContent(currentGenerationId, videoHtml);
-                currentGenerationId = null;
+                updateMessageContent(targetId, videoHtml);
+                if (targetId === currentGenerationId) currentGenerationId = null;
                 
             } else if (msg.type === 'error') {
                 const errorHtml = `
@@ -499,8 +462,8 @@
                     </div>
                     <pre class="mt-1.5 text-sm text-gemini-gray-300 whitespace-pre-wrap overflow-x-auto">${msg.text}</pre>
                 `;
-                updateMessageContent(currentGenerationId, errorHtml);
-                currentGenerationId = null;
+                updateMessageContent(targetId, errorHtml);
+                if (targetId === currentGenerationId) currentGenerationId = null;
             }
         } catch (err) {
             console.log('Non-JSON message:', event.data);
