@@ -98,7 +98,17 @@ const wss = new websocket.Server({ server });
 
 wss.on("connection", (client, req) => {
   // Accept WebSocket connection
-  client.chat_id = uuidv4();
+  // Try to extract chatId from the JWT token passed in the WebSocket handshake
+  try {
+    const decoded = extractTokenFromRequest(req);
+    if (decoded && decoded.chatId) {
+      client.chat_id = decoded.chatId;
+    } else {
+      client.chat_id = uuidv4();
+    }
+  } catch (e) {
+    client.chat_id = uuidv4();
+  }
   client.ip = (req && req.socket && req.socket.remoteAddress) || "unknown";
   console.log(`🔗 WebSocket client connected (${client.chat_id}) from ${client.ip}`);
   // Monkey-patch client.send to log outgoing messages for debugging
@@ -170,7 +180,8 @@ wss.on("connection", (client, req) => {
         await addMessage(client.chat_id, "user", "text", message.prompt);
         // Pass client-provided gen_id if present so frontend loader correlates
         const clientGenId = message.gen_id || null;
-        await handleGeneration(client, message.prompt, client.chat_id, client.ip, clientGenId);
+        const quality = message.quality || null; // allow frontend to request quality
+        await handleGeneration(client, message.prompt, client.chat_id, client.ip, clientGenId, quality);
       }
     } catch (err) {
       console.error("❌ Message Error:", err);
@@ -187,7 +198,7 @@ wss.on("connection", (client, req) => {
 // ------------------------------------------------------------------
 // --- MAIN VIDEO GENERATION HANDLER ---
 // ------------------------------------------------------------------
-async function handleGeneration(client, userPrompt, chatId, clientIp, clientGenId = null) {
+async function handleGeneration(client, userPrompt, chatId, clientIp, clientGenId = null, quality = null) {
   const uniqueId = uuidv4();
   const scriptPath = path.join(TEMP_DIR, `script_${uniqueId}.py`);
   const outputVideo = `output_${uniqueId}.mp4`;
@@ -305,8 +316,10 @@ ${userPrompt}
 
     client.send(JSON.stringify({ type: "status", text: "Preparing to render...", gen_id: genId }));
 
+    // Determine render quality: prefer request quality, otherwise default
+    const requestedQuality = quality || DEFAULT_RENDER_QUALITY;
     // Attempt render with an LLM-based repair loop (up to 3 attempts)
-    let dockerError = await runDockerProcess(scriptPath, outputVideo, client, DEFAULT_RENDER_QUALITY);
+    let dockerError = await runDockerProcess(scriptPath, outputVideo, client, requestedQuality);
     let llmAttempts = 0;
     const maxLLMAttempts = 3;
 
@@ -337,7 +350,7 @@ ${userPrompt}
         fs.writeFileSync(scriptPath, cleanCode);
 
             client.send(JSON.stringify({ type: "status", text: `Attempt ${llmAttempts}: patched code received, re-rendering...`, gen_id: genId }));
-            dockerError = await runDockerProcess(scriptPath, outputVideo, client, DEFAULT_RENDER_QUALITY);
+            dockerError = await runDockerProcess(scriptPath, outputVideo, client, requestedQuality);
       } catch (llmErr) {
         console.error('❌ LLM repair error:', llmErr);
         logServerError(`LLM repair error for ${scriptPath}: ${llmErr.stack || llmErr}`);

@@ -201,7 +201,17 @@
                             rows="1"
                         ></textarea>
                         
-                        <button 
+                                <div class="ml-3 mr-2 flex items-center bg-gemini-gray-800 rounded-lg px-3 py-2" >
+                                    <label for="quality-select" class="text-sm text-gemini-gray-400 mr-2">Quality</label>
+                                    <select style="background-color: #3c4043;" id="quality-select" class="bg-transparent text-gemini-gray-100 text-sm outline-none">
+                                        <option value="low">Low (fast)</option>
+                                        <option value="medium" selected>Medium (balanced)</option>
+                                        <option value="high">High (slow)</option>
+                                        <option value="production">Production (very high)</option>
+                                    </select>
+                                </div>
+
+                                <button 
                             id="send-button"
                             type="submit" 
                             disabled 
@@ -352,10 +362,9 @@
         authOverlay.classList.add('hidden');
         chatApp.classList.remove('hidden');
         console.log("Chat app initialized");
-        
-        // Connect to WebSocket (no token required in this simplified mode)
-        ws = new WebSocket(`ws://localhost:5000`);
-        const chatId = crypto.randomUUID();
+        // Connect to WebSocket and include token in handshake querystring
+        const wsUrl = `ws://localhost:5000?token=${encodeURIComponent(token)}`;
+        ws = new WebSocket(wsUrl);
 
         // Assign all WebSocket event listeners
         ws.onopen = () => {
@@ -411,8 +420,9 @@
         
         addMessage(loaderBubbleHtml, 'bot', true, currentGenerationId);
 
-        // Send the message over WebSocket and include our client gen id so server can correlate
-        ws.send(JSON.stringify({ type: 'generate', prompt: text, gen_id: currentGenerationId }));
+        // Read selected quality and send the message over WebSocket including client gen id
+        const selectedQuality = document.getElementById('quality-select')?.value || 'medium';
+        ws.send(JSON.stringify({ type: 'generate', prompt: text, gen_id: currentGenerationId, quality: selectedQuality }));
     });
 
     // --- Main Message Handler ---
@@ -515,9 +525,22 @@
     }
 
     function renderHistoryMessage(msg) {
-        // This is a placeholder for your history rendering logic
-        // You'll need to adapt this based on your database structure
-        console.log("Rendering history:", msg);
+        // Expected message shape: { role: 'user'|'assistant', text, video, gen_id, id }
+        try {
+            const role = msg.role || msg.sender || msg.from || 'assistant';
+            const sender = role === 'user' ? 'user' : 'bot';
+            if (msg.video) {
+                const videoHtml = `\n                    <p class="mb-2 font-medium text-gemini-gray-100">Previously generated video</p>\n                    <div class="bg-black rounded-lg overflow-hidden shadow-lg border border-gemini-gray-800">\n                        <video controls class="w-full">\n                            <source src="${msg.video}" type="video/mp4">\n                        </video>\n                    </div>\n                `;
+                addMessage(videoHtml, sender, true, msg.gen_id || msg.id || null);
+            } else if (msg.text) {
+                addMessage(msg.text, sender, false, msg.gen_id || msg.id || null);
+            } else {
+                // Fallback: stringify the object
+                addMessage(JSON.stringify(msg), 'bot', false, msg.gen_id || msg.id || null);
+            }
+        } catch (err) {
+            console.warn('Failed rendering history message', err, msg);
+        }
     }
 
     // --- Initial Page Load ---
