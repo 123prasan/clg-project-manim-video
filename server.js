@@ -300,33 +300,42 @@ ${userPrompt}
 
     client.send(JSON.stringify({ type: "status", text: "Preparing to render...", gen_id: genId }));
 
-    // Attempt render with retry logic for common errors
+    // Attempt render with an LLM-based repair loop (up to 3 attempts)
     let dockerError = await runDockerProcess(scriptPath, outputVideo, client);
-    let retryAttempts = 0;
-    const maxRetries = 2;
+    let llmAttempts = 0;
+    const maxLLMAttempts = 3;
 
-    while (dockerError && retryAttempts < maxRetries) {
-      retryAttempts++;
-      console.warn(`⚠️ Render attempt ${retryAttempts} failed. Analyzing errors...`);
-      
-      // Detect and auto-fix common errors
+    while (dockerError && llmAttempts < maxLLMAttempts) {
+      llmAttempts++;
+      console.warn(`⚠️ Render failed; LLM repair attempt ${llmAttempts} starting...`);
+
+      // Analyze the error to gather a concise traceback
       const errorAnalysis = detectRuntimeErrors(dockerError);
-      console.log(`🔍 Detected ${errorAnalysis.detected.length} error(s):`, errorAnalysis.detected);
-      console.log(`🔍 Error output (first lines):\n${errorAnalysis.fullError}`);
-      
-      if (errorAnalysis.severity === 'high') {
-        console.warn('⚠️ High-severity errors detected, will use fallback instead.');
+      const tracebackText = errorAnalysis.fullError || dockerError;
+      console.log(`🔍 LLM repair attempt ${llmAttempts} - detected ${errorAnalysis.detected.length} issue(s)`);
+
+      if (!model) {
+        console.warn('⚠️ No LLM model available; aborting LLM repair attempts.');
         break;
       }
-      
-      if (errorAnalysis.detected.length > 0) {
-        console.log(`🔧 Attempt ${retryAttempts}: Applying auto-fixes...`);
-        cleanCode = autoFixCode(cleanCode, errorAnalysis.detected);
+
+      try {
+        client.send(JSON.stringify({ type: "status", text: `Attempt ${llmAttempts}: asking model to patch code...`, gen_id: genId }));
+        const patched = await llmRepairCode(cleanCode, tracebackText, userPrompt, genId);
+        if (!patched || patched.trim().length === 0) {
+          console.warn('⚠️ LLM returned empty patch; aborting LLM repairs.');
+          break;
+        }
+
+        // Sanitize and write patched code
+        cleanCode = sanitizePythonCode(patched);
         fs.writeFileSync(scriptPath, cleanCode);
-        
-        client.send(JSON.stringify({ type: "status", text: `Retry attempt ${retryAttempts}: Fixing code and re-rendering...`, gen_id: genId }));
+
+        client.send(JSON.stringify({ type: "status", text: `Attempt ${llmAttempts}: patched code received, re-rendering...`, gen_id: genId }));
         dockerError = await runDockerProcess(scriptPath, outputVideo, client);
-      } else {
+      } catch (llmErr) {
+        console.error('❌ LLM repair error:', llmErr);
+        logServerError(`LLM repair error for ${scriptPath}: ${llmErr.stack || llmErr}`);
         break;
       }
     }
@@ -487,6 +496,45 @@ function autoFixCode(code, errors) {
   });
   
   return fixed;
+}
+
+/**
+ * Ask the LLM to patch the generated Manim Python code given a traceback.
+ * Returns the patched file contents as a string (or throws on error).
+ */
+async function llmRepairCode(code, traceback, userPrompt, genId = null) {
+  if (!model) throw new Error('LLM model not initialized');
+
+  // Build a constrained repair prompt for the LLM
+  const repairPrompt = `You are an expert Python developer. You will be given:
+1) A user's original natural-language prompt that requested a Manim scene.
+2) A Python file that targets Manim Community Edition v0.19.0 which may have runtime errors.
+3) The traceback from attempting to render that file.
+
+Your task: produce a patched, valid Python file that renders with Manim v0.19.0.
+Constraints (must follow exactly):
+- Output ONLY the full file contents, with no explanation or markdown fences.
+- The file must start with: from manim import *\n
+- Define EXACTLY one class named GeneratedScene(Scene) with a construct(self) method.
+- Do NOT use file I/O, networking, or external imports (no os, sys, subprocess, open).
+- Replace MathTex/Tex/ImageMobject with Text where necessary.
+- Keep the scene simple and short (construct() under ~30 lines) to ensure quick rendering.
+
+User prompt:
+${userPrompt}
+
+Traceback (first lines):
+${traceback}
+
+Original file:
+${code}
+
+Patched file (output only the new file contents):`;
+
+  const result = await model.generateContent(repairPrompt);
+  const responseText = await result.response.text();
+  let patched = responseText.replace(/```[\s\S]*?```/g, "").trim();
+  return patched;
 }
 
 function runDockerProcess(scriptPath, outputVideo, client) {
