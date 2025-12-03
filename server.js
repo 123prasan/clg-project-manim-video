@@ -22,6 +22,11 @@ const TEMP_DIR = path.join(__dirname, "temp");
 const VIDEO_DIR = path.join(__dirname, "public/videos");
 const LOG_DIR = path.join(__dirname, "logs");
 
+// --- RENDER CONFIG (tunable via environment) ---
+const DEFAULT_RENDER_QUALITY = (process.env.DEFAULT_RENDER_QUALITY || 'high').toLowerCase(); // low|medium|high|production
+const ENABLE_GPU = (process.env.ENABLE_GPU === 'true');
+const RENDER_TIMEOUT_MS = parseInt(process.env.RENDER_TIMEOUT_MS || `${1000 * 60 * 20}`, 10); // default 20 minutes for high-quality renders
+
 // --- EXPRESS APP SETUP ---
 const app = express();
 app.set("view engine", "ejs");
@@ -301,7 +306,7 @@ ${userPrompt}
     client.send(JSON.stringify({ type: "status", text: "Preparing to render...", gen_id: genId }));
 
     // Attempt render with an LLM-based repair loop (up to 3 attempts)
-    let dockerError = await runDockerProcess(scriptPath, outputVideo, client);
+    let dockerError = await runDockerProcess(scriptPath, outputVideo, client, DEFAULT_RENDER_QUALITY);
     let llmAttempts = 0;
     const maxLLMAttempts = 3;
 
@@ -331,8 +336,8 @@ ${userPrompt}
         cleanCode = sanitizePythonCode(patched);
         fs.writeFileSync(scriptPath, cleanCode);
 
-        client.send(JSON.stringify({ type: "status", text: `Attempt ${llmAttempts}: patched code received, re-rendering...`, gen_id: genId }));
-        dockerError = await runDockerProcess(scriptPath, outputVideo, client);
+            client.send(JSON.stringify({ type: "status", text: `Attempt ${llmAttempts}: patched code received, re-rendering...`, gen_id: genId }));
+            dockerError = await runDockerProcess(scriptPath, outputVideo, client, DEFAULT_RENDER_QUALITY);
       } catch (llmErr) {
         console.error('❌ LLM repair error:', llmErr);
         logServerError(`LLM repair error for ${scriptPath}: ${llmErr.stack || llmErr}`);
@@ -537,76 +542,76 @@ Patched file (output only the new file contents):`;
   return patched;
 }
 
-function runDockerProcess(scriptPath, outputVideo, client) {
+function runDockerProcess(scriptPath, outputVideo, client, quality = 'high') {
   return new Promise((resolve) => {
-    const dockerArgs = [
-      "run",
-      "--rm",
-      "--memory",
-      "1g",
-      "--cpus",
-      "1.0",
-      "--pids-limit",
-      "64",
-      "--network",
-      "none",
-      "--security-opt",
-      "no-new-privileges",
-      "-v",
-      `${TEMP_DIR}:/app`,
-      "-v",
-      `${VIDEO_DIR}:/app/output`,
-      "manim-box",
-      "manim",
-      path.basename(scriptPath),
-      "-ql",
-      "--media_dir",
-      "/app/output",
-      "--custom_folders",
-      "True",
-      "-o",
-      outputVideo,
-    ];
+    // Map quality to manim short flags and resolution
+    const q = (quality || 'high').toLowerCase();
+    const qualityMap = { low: 'ql', medium: 'qm', high: 'qh', production: 'p' };
+    const resMap = { low: '640,360', medium: '1280,720', high: '1920,1080', production: '3840,2160' };
+    const memCpuMap = {
+      low: { mem: '1g', cpus: '1.0' },
+      medium: { mem: '2g', cpus: '1.5' },
+      high: { mem: '4g', cpus: '2.0' },
+      production: { mem: '8g', cpus: '4.0' }
+    };
 
-    const dockerProcess = spawn("docker", dockerArgs, { cwd: TEMP_DIR });
+    const manimQualityFlag = qualityMap[q] || qualityMap['high'];
+    const resolution = resMap[q] || resMap['high'];
+    const resources = memCpuMap[q] || memCpuMap['high'];
 
-    let errorOutput = "";
+    const dockerArgs = ["run", "--rm"];
+    // Add GPU flags if enabled
+    if (ENABLE_GPU) {
+      dockerArgs.push('--gpus', 'all');
+    }
+    dockerArgs.push(
+      '--memory', resources.mem,
+      '--cpus', resources.cpus,
+      '--pids-limit', '512',
+      '--network', 'none',
+      '--security-opt', 'no-new-privileges',
+      '-v', `${TEMP_DIR}:/app`,
+      '-v', `${VIDEO_DIR}:/app/output`
+    );
+
+    // Choose image based on GPU availability
+    const image = ENABLE_GPU ? 'manim-box-gpu' : 'manim-box';
+    dockerArgs.push(image, 'manim', path.basename(scriptPath), `-${manimQualityFlag}`);
+
+    // Add resolution and media dir
+    dockerArgs.push('--media_dir', '/app/output', '--custom_folders', 'True', '-r', resolution, '-o', outputVideo);
+
+    const dockerProcess = spawn('docker', dockerArgs, { cwd: TEMP_DIR });
+
+    let errorOutput = '';
     let finished = false;
 
-    const TIMEOUT_MS = 1000 * 60 * 5; // 5 minutes
     const timer = setTimeout(() => {
       if (!finished) {
         finished = true;
-        try {
-          dockerProcess.kill("SIGKILL");
-        } catch (e) {
-          // ignore
-        }
+        try { dockerProcess.kill('SIGKILL'); } catch (e) { /* ignore */ }
         console.error(`⚠️ Docker render timed out for ${scriptPath}`);
-        resolve("Render timed out. The job took too long.");
+        resolve('Render timed out. The job took too long.');
       }
-    }, TIMEOUT_MS);
+    }, RENDER_TIMEOUT_MS);
 
-    dockerProcess.stdout.on("data", (data) => {
+    dockerProcess.stdout.on('data', (data) => {
       const text = data.toString();
       const match = text.match(/(\d+)%/);
-      if (match) client.send(JSON.stringify({ type: "progress", value: parseInt(match[1]) }));
+      if (match) client.send(JSON.stringify({ type: 'progress', value: parseInt(match[1]) }));
     });
 
-    dockerProcess.stderr.on("data", (data) => {
-      errorOutput += data.toString();
-    });
+    dockerProcess.stderr.on('data', (data) => { errorOutput += data.toString(); });
 
-    dockerProcess.on("close", (code) => {
+    dockerProcess.on('close', (code) => {
       if (finished) return;
       finished = true;
       clearTimeout(timer);
       const videoExists = fs.existsSync(path.join(VIDEO_DIR, outputVideo));
       if (code === 0 && videoExists) return resolve(null);
-      // Log the error server-side with context, but return a redacted message to the client
       const errText = `Docker render failed (code=${code}) for ${scriptPath} from ${client && client.ip}:\n${errorOutput}`;
       logServerError(errText);
-      return resolve("Render failed. See server logs for details.");
+      return resolve('Render failed. See server logs for details.');
     });
   });
 }
@@ -621,7 +626,7 @@ class Fallback(Scene):
         self.wait(2)
 `;
   fs.writeFileSync(scriptPath, fallbackScript);
-  return runDockerProcess(scriptPath, outputVideo, client);
+  return runDockerProcess(scriptPath, outputVideo, client, 'low');
 }
 
 function formatHistoryForGemini(history, limit = 10) {
